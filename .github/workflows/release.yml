@@ -1,0 +1,107 @@
+# Builds tested macOS release archives for a v* tag, creates a GitHub Release,
+# and updates Formula/niimbot.rb in gstark/homebrew-tap when HOMEBREW_TAP_TOKEN is set.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build (${{ matrix.platform }})
+    strategy:
+      matrix:
+        include:
+          - { platform: macos-arm64, os: macos-15 }
+          - { platform: macos-x86_64, os: macos-15-intel }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Check that tag matches package.json version
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match package.json ($version)"
+            exit 1
+          fi
+
+      - name: Install and test
+        run: |
+          npm ci
+          npm test
+
+      - name: Package release archive
+        run: bash scripts/package.sh "$GITHUB_REF_NAME" "${{ matrix.platform }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}
+          path: dist/niimbot-${{ github.ref_name }}-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+
+      - name: Write checksums and render Homebrew formula
+        run: |
+          cd release
+          sha256sum *.tar.gz > checksums.txt
+          cat checksums.txt
+          ARM64_SHA=$(awk '/macos-arm64\.tar\.gz$/ {print $1}' checksums.txt)
+          X86_SHA=$(awk '/macos-x86_64\.tar\.gz$/ {print $1}' checksums.txt)
+          node "$GITHUB_WORKSPACE/scripts/render-formula.mjs" \
+            --version "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --arm64-sha "$ARM64_SHA" \
+            --x86-sha "$X86_SHA" \
+            --out "$GITHUB_WORKSPACE/release/niimbot.rb"
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "niimbot $GITHUB_REF_NAME" \
+            --generate-notes
+
+      - name: Update gstark/homebrew-tap
+        if: ${{ secrets.HOMEBREW_TAP_TOKEN != '' }}
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          git clone "https://x-access-token:${TAP_TOKEN}@github.com/gstark/homebrew-tap.git" tap
+          mkdir -p tap/Formula
+          cp release/niimbot.rb tap/Formula/niimbot.rb
+          cd tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/niimbot.rb
+          if git diff --cached --quiet; then
+            echo "Formula/niimbot.rb already up to date"
+          else
+            git commit -m "niimbot ${VERSION}"
+            git push
+          fi

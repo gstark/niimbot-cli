@@ -1,0 +1,32 @@
+{
+  "name": "niimbot-cli",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Simple CLI tool to print text labels on a NiiMBOT D110 over Bluetooth",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/gstark/niimbot-cli.git"
+  },
+  "homepage": "https://github.com/gstark/niimbot-cli",
+  "bin": {
+    "niimbot": "./src/cli.mjs"
+  },
+  "files": [
+    "src/",
+    "LICENSE",
+    "README.md"
+  ],
+  "scripts": {
+    "start": "node ./src/cli.mjs",
+    "scan": "node ./src/cli.mjs scan",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@mmote/niimblue-node": "^1.2.0",
+    "sharp": "^0.35.4"
+  },
+  "engines": {
+    "node": ">=20.9"
+  }
+}
